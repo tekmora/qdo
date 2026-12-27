@@ -6,7 +6,7 @@ repository:
   forge: github
   visibility: public
   description: Queue-aware GPU model swaps and memory fit reporting for llama-swap on Kubernetes
-  homepage: ""
+  homepage: "https://tekmora.github.io/qdo/"
   topics: [gpu, helm, kubernetes, llama-swap, llm-inference, prometheus, python, redis]
   default_branch: main
 profiles:
