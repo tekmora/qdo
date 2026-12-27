@@ -8,7 +8,7 @@ Run one QDO instance per GPU serving lane. A lane is one llama-swap endpoint and
 
 1. Read the queue and in-flight counts. Rank competing requests by priority and wait time.
 2. Keep the resident model loaded long enough to amortize its measured load time. The example policy protects it for three times the load duration, bounded by 90 and 600 seconds.
-3. Wait for in-flight calls to drain. With enforcement enabled, ask llama-swap to unload the model through its API. In observation mode the controller only reports its decision.
+3. Wait for in-flight calls to drain. With enforcement enabled, ask llama-swap to unload the model through its API. In observation mode the controller reports its decision without loading or unloading models. It can still write shared state to Redis.
 
 See the [decision policy](files/policy.py) for the selection rules and the [controller](files/qdo.py) for polling, metrics and actuation.
 

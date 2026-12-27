@@ -40,7 +40,7 @@
         <p>Use Git and <a href="https://helm.sh/">Helm</a> to render the chart. You can try this without a cluster or a GPU.</p>
       </div>
       <div>
-        <pre aria-label="Render the Helm chart"><code>git clone https://github.com/tekmora/qdo.git
+        <pre role="region" aria-label="Render the Helm chart"><code>git clone https://github.com/tekmora/qdo.git
 cd qdo
 helm lint --strict apps/ai/qdo
 helm template qdo apps/ai/qdo --namespace ai &gt; qdo-preview.yaml
@@ -57,7 +57,7 @@ grep -A1 'name: QDO_ENFORCE' qdo-preview.yaml</code></pre>
       <div>
         <p>Follow the <a href="https://github.com/tekmora/qdo/blob/main/COUPLING.md">cluster configuration guide</a>. Save your overrides in <code>../qdo-local.yaml</code> outside the checkout. Match the model names, node selectors, <a href="https://prometheus.io/">Prometheus</a> queries and <a href="https://redis.io/">Redis</a> service and secret to your cluster.</p>
         <p>Check your current Kubernetes context and the existing <code>ai</code> namespace. Review the rendered resources before running the final command.</p>
-        <pre aria-label="Review and install the configured chart"><code>helm lint --strict apps/ai/qdo -f ../qdo-local.yaml
+        <pre role="region" aria-label="Review and install the configured chart"><code>helm lint --strict apps/ai/qdo -f ../qdo-local.yaml
 helm template qdo apps/ai/qdo --namespace ai -f ../qdo-local.yaml
 helm upgrade --install qdo apps/ai/qdo --namespace ai -f ../qdo-local.yaml</code></pre>
       </div>
