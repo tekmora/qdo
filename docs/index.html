@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QDO · Queue-aware GPU model swaps for llama-swap on Kubernetes</title>
+  <meta name="description" content="QDO helps GPU operators drain active requests before switching models in llama-swap. Preview the Helm chart locally and observe one Kubernetes lane before enabling swaps.">
+  <link rel="canonical" href="https://tekmora.github.io/qdo/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="QDO · Queue-Drain Optimizer">
+  <meta property="og:description" content="Finish active GPU requests before switching models. Try the Helm chart locally, then observe one serving lane.">
+  <meta property="og:url" content="https://tekmora.github.io/qdo/">
+  <meta property="og:image" content="https://tekmora.github.io/qdo/assets/github-social.png">
+  <meta property="og:image:alt" content="QDO, the Queue-Drain Optimizer">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="qdo.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://github.com/tekmora">Tekmora</a>
+    <nav aria-label="Project">
+      <a href="#preview">Try QDO</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/tekmora/qdo">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <img class="hero" src="assets/site-hero.png" width="1440" height="560" alt="">
+    <section class="intro">
+      <h1>Finish active requests before swapping GPU models.</h1>
+      <div>
+        <p>QDO (Queue-Drain Optimizer) helps operators serve several language models on one GPU. It watches the queue and waits for active calls to finish before asking <a href="https://github.com/mostlygeek/llama-swap">llama-swap</a> to unload a model.</p>
+        <a class="button" href="#preview">Preview the Helm chart ↓</a>
+      </div>
+    </section>
+    <section id="preview">
+      <div>
+        <span class="step">01 / Local preview</span>
+        <h2>See what would run</h2>
+        <p>Use Git and <a href="https://helm.sh/">Helm</a> to render the chart. You can try this without a cluster or a GPU.</p>
+      </div>
+      <div>
+        <pre aria-label="Render the Helm chart"><code>git clone https://github.com/tekmora/qdo.git
+cd qdo
+helm lint --strict apps/ai/qdo
+helm template qdo apps/ai/qdo --namespace ai &gt; qdo-preview.yaml
+grep -A1 'name: QDO_ENFORCE' qdo-preview.yaml</code></pre>
+        <p>Look for <code>QDO_ENFORCE</code> set to <code>false</code>. Once installed, QDO can report decisions and write shared state to Redis in this mode. It leaves loaded models alone.</p>
+      </div>
+    </section>
+    <section id="install">
+      <div>
+        <span class="step">02 / Cluster setup</span>
+        <h2>Start with one GPU</h2>
+        <p>Each lane pairs a llama-swap endpoint with the GPU it manages. Install one controller per lane on <a href="https://kubernetes.io/">Kubernetes</a>.</p>
+      </div>
+      <div>
+        <p>Follow the <a href="https://github.com/tekmora/qdo/blob/main/COUPLING.md">cluster configuration guide</a>. Save your overrides in <code>../qdo-local.yaml</code> outside the checkout. Match the model names, node selectors, <a href="https://prometheus.io/">Prometheus</a> queries and <a href="https://redis.io/">Redis</a> service and secret to your cluster.</p>
+        <p>Check your current Kubernetes context and the existing <code>ai</code> namespace. Review the rendered resources before running the final command.</p>
+        <pre aria-label="Review and install the configured chart"><code>helm lint --strict apps/ai/qdo -f ../qdo-local.yaml
+helm template qdo apps/ai/qdo --namespace ai -f ../qdo-local.yaml
+helm upgrade --install qdo apps/ai/qdo --namespace ai -f ../qdo-local.yaml</code></pre>
+      </div>
+    </section>
+    <section>
+      <div>
+        <span class="step">03 / Observe</span>
+        <h2>Check the queue first</h2>
+        <p>The <a href="https://www.python.org/">Python</a> controller runs outside the request path. Its <a href="https://github.com/tekmora/qdo/blob/main/apps/ai/qdo/files/policy.py">selection policy</a> uses measured load times to avoid repeatedly swapping between busy models.</p>
+      </div>
+      <div>
+        <p>Confirm that <code>qdo_enforce_enabled</code> reads zero. Compare <code>qdo_model_in_flight</code> and <code>qdo_model_demand</code> with real requests. Enable <code>enforce</code> only when the readings agree.</p>
+        <a href="https://github.com/tekmora/qdo/blob/main/apps/ai/qdo/README.md#metrics">Read the controller metrics →</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>QDO · Queue-Drain Optimizer · “cue-dee-oh”</span>
+    <a href="https://github.com/tekmora/qdo/blob/main/LICENSE">EUPL 1.2</a>
+  </footer>
+</body>
+</html>
