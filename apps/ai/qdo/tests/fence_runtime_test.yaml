@@ -1,0 +1,54 @@
+suite: QDO worker-local fence boundary
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+tests:
+  - it: leaves fleet-wide logical admission unfenced
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_FENCE_BACKEND
+            value: none
+
+  - it: steers by lane while that group fence stays retired
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_LANE_ADMIT_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_LANE_NAME
+            value: b60
+
+  - it: derives each instance's lane from its own node scope
+    template: templates/deployment.yaml
+    set:
+      instance: qdo-b580
+      controller:
+        vram:
+          nodeScope: gpu-node-3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_LANE_NAME
+            value: b580
+
+  - it: publishes no lane when this node carries no pooled card
+    template: templates/deployment.yaml
+    set:
+      controller:
+        vram:
+          nodeScope: gpu-node-4
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_LANE_NAME
+            value: ""

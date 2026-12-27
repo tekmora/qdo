@@ -1,0 +1,29 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>plurano/horistes"
+  ],
+  "packageRules": [
+    {
+      "description": "Praetor's pinned semgrep runs on this setup-python version in ci.yml, and its engine crashes at start under Python 3.15 on Linux (semgrep-core exit -11 in the self-test, tekmora/qdo pull request 23; upstream semgrep issue 11979). Lift the cap when Praetor pins a semgrep release that fixes that issue",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "allowedVersions": "<3.15"
+    },
+    {
+      "description": "praetor-managed engine: updates arrive in one coordinated adoption pull request",
+      "matchPackageNames": [
+        "github.com/cordanaLLM/praetor",
+        "github.com/cordanaLLM/praetor/**",
+        "github.com/cordanaLLM/praetor/cmd/standardsctl",
+        "cordanaLLM/praetor",
+        "cordanaLLM/praetor/**"
+      ],
+      "enabled": false
+    }
+  ]
+}

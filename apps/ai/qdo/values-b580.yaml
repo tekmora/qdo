@@ -1,0 +1,21 @@
+# Example second GPU. Both instances use the same pool and model settings.
+# TOPOLOGY ONLY — this file names ZERO models. `arbitratedModels`,
+# `coResidency.allowedSets` and every tunable stay on the shared defaults: a set
+# whose members cannot load on this card can never be satisfied here, because
+# the gate is measured footprint against measured free VRAM, so the roster
+# needs no per-card trimming.
+instance: qdo-b580
+
+llamaSwap:
+  # The B580 lane's executor Service; this instance reads and drives only it.
+  baseUrl: http://llama-swap-b580.ai.svc.cluster.local:80
+
+controller:
+  vram:
+    # The one node whose card this instance arbitrates. controller.pool.lanes
+    # keeps the fleet-wide view identical across instances.
+    nodeScope: gpu-node-3
+    # Scope the sole-resident footprint probe to this lane's pod: the default
+    # `llama-swap.*` prefix also matches this lane's pods, and a footprint
+    # measured on one card class is not valid on another.
+    footprintQuery: xe_vram_used_bytes{exported_namespace="ai",exported_pod=~"llama-swap-b580.*",node="{{ .Values.controller.vram.nodeScope }}"}

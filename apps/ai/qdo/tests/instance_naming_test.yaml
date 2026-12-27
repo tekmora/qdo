@@ -1,0 +1,134 @@
+suite: lane instance naming (ADR-0061)
+templates:
+  - templates/deployment.yaml
+  - templates/configmap.yaml
+  - templates/service.yaml
+  - templates/serviceaccount.yaml
+  - templates/servicemonitor.yaml
+  - templates/prometheusrule.yaml
+tests:
+  - it: renders the canonical single-lane names by default
+    asserts:
+      - equal:
+          path: metadata.name
+          value: qdo
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: qdo
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[0].configMap.name
+          value: qdo
+        template: templates/deployment.yaml
+      - equal:
+          path: metadata.name
+          value: qdo
+        template: templates/configmap.yaml
+      - equal:
+          path: metadata.name
+          value: qdo
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: qdo
+        template: templates/serviceaccount.yaml
+      - equal:
+          path: metadata.name
+          value: qdo
+        template: templates/servicemonitor.yaml
+      - equal:
+          path: spec.groups[0].rules[0].expr
+          value: kube_deployment_status_replicas_available{namespace="ai", deployment="qdo"} == 0
+        template: templates/prometheusrule.yaml
+      # #3792: one QDO runs per GPU device, so both instances' rules evaluate in
+      # the same Prometheus. Without job= these matched BOTH lanes from BOTH
+      # rules — one fault, two alerts, either able to name the wrong card.
+      - equal:
+          path: spec.groups[0].rules[2].expr
+          value: qdo_last_poll_success{job="qdo", namespace="ai"} == 0
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[3].expr
+          value: qdo_livelock_backoff_active{job="qdo", namespace="ai"} == 1
+        template: templates/prometheusrule.yaml
+      - matchRegex:
+          path: spec.groups[0].rules[4].expr
+          pattern: qdo_engine_queued\{job="qdo", namespace="ai"\} > 0
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[5].expr
+          value: increase(qdo_swap_blocked_no_fence_total{job="qdo", namespace="ai"}[1h]) > 10
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[6].expr
+          value: qdo_vram_spill_suspected{job="qdo", namespace="ai"} == 1
+        template: templates/prometheusrule.yaml
+
+  - it: scopes every VRAM query through the single nodeScope value
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_VRAM_USED_QUERY
+            value: sum(xe_vram_used_total_bytes{node="gpu-node-2"})
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_VRAM_CAPACITY_QUERY
+            value: sum(xe_vram_capacity_bytes{node="gpu-node-2"})
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_VRAM_FOOTPRINT_QUERY
+            value: xe_vram_used_bytes{exported_namespace="ai",exported_pod=~"llama-swap.*",node="gpu-node-2"}
+
+  - it: derives resource names and query scope from a per-node lane instance
+    set:
+      instance: qdo-b580
+      controller:
+        vram:
+          nodeScope: gpu-node-3
+    asserts:
+      - equal:
+          path: metadata.name
+          value: qdo-b580
+        template: templates/deployment.yaml
+      - equal:
+          path: metadata.name
+          value: qdo-b580
+        template: templates/service.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_VRAM_USED_QUERY
+            value: sum(xe_vram_used_total_bytes{node="gpu-node-3"})
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.groups[0].rules[0].expr
+          value: kube_deployment_status_replicas_available{namespace="ai", deployment="qdo-b580"} == 0
+        template: templates/prometheusrule.yaml
+      # #3792: one QDO runs per GPU device, so both instances' rules evaluate in
+      # the same Prometheus. Without job= these matched BOTH lanes from BOTH
+      # rules — one fault, two alerts, either able to name the wrong card.
+      - equal:
+          path: spec.groups[0].rules[2].expr
+          value: qdo_last_poll_success{job="qdo-b580", namespace="ai"} == 0
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[3].expr
+          value: qdo_livelock_backoff_active{job="qdo-b580", namespace="ai"} == 1
+        template: templates/prometheusrule.yaml
+      - matchRegex:
+          path: spec.groups[0].rules[4].expr
+          pattern: qdo_engine_queued\{job="qdo-b580", namespace="ai"\} > 0
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[5].expr
+          value: increase(qdo_swap_blocked_no_fence_total{job="qdo-b580", namespace="ai"}[1h]) > 10
+        template: templates/prometheusrule.yaml
+      - equal:
+          path: spec.groups[0].rules[6].expr
+          value: qdo_vram_spill_suspected{job="qdo-b580", namespace="ai"} == 1
+        template: templates/prometheusrule.yaml

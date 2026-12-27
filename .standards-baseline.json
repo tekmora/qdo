@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "generated_at": "2026-10-23T00:48:26Z",
+  "repository": "tekmora/qdo",
+  "commit_sha": "dd7e4f705f5bd0da1e446344a34327e0e54232e1",
+  "total_infractions": 11,
+  "infractions": [
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/policy.py",
+      "line_number": 177,
+      "symbol": "compute_lane_admit",
+      "message": "Function 'compute_lane_admit' (108 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:compute_lane_admit",
+      "fingerprint": "apps/ai/qdo/files/policy.py:HISS-04:fn:compute_lane_admit#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/policy.py",
+      "line_number": 386,
+      "symbol": "decide",
+      "message": "Function 'decide' (85 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:decide",
+      "fingerprint": "apps/ai/qdo/files/policy.py:HISS-04:fn:decide#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 376,
+      "symbol": "_redis_resolve",
+      "message": "Function '_redis_resolve' (76 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:_redis_resolve",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-04:fn:_redis_resolve#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 1034,
+      "symbol": "__init__",
+      "message": "Function '__init__' (74 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:Controller.__init__",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-04:fn:Controller.__init__#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 1228,
+      "symbol": "tick",
+      "message": "Function 'tick' (73 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:Controller.tick",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-04:fn:Controller.tick#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 1426,
+      "symbol": "_publish_lane_admit",
+      "message": "Function '_publish_lane_admit' (75 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:Controller._publish_lane_admit",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-04:fn:Controller._publish_lane_admit#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 1743,
+      "symbol": "render",
+      "message": "Function 'render' (323 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:Controller.render",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-04:fn:Controller.render#1"
+    },
+    {
+      "rule_id": "HISS-02",
+      "file_path": "apps/ai/qdo/files/qdo.py",
+      "line_number": 2072,
+      "message": "Legacy unbounded while True loop in Python",
+      "anchor": "fn:poll_loop",
+      "fingerprint": "apps/ai/qdo/files/qdo.py:HISS-02:fn:poll_loop#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/tests/test_fence.py",
+      "line_number": 230,
+      "symbol": "test_concurrent_caller_cannot_consume_dns_after_origin_deadline",
+      "message": "Function 'test_concurrent_caller_cannot_consume_dns_after_origin_deadline' (68 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:RedisTransportRetryTests.test_concurrent_caller_cannot_consume_dns_after_origin_deadline",
+      "fingerprint": "apps/ai/qdo/tests/test_fence.py:HISS-04:fn:RedisTransportRetryTests.test_concurrent_caller_cannot_consume_dns_after_origin_deadline#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/tests/test_fence.py",
+      "line_number": 822,
+      "symbol": "test_safety_precedes_slow_catalogue_footprint_and_pool_io",
+      "message": "Function 'test_safety_precedes_slow_catalogue_footprint_and_pool_io' (72 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:TickOrderingTests.test_safety_precedes_slow_catalogue_footprint_and_pool_io",
+      "fingerprint": "apps/ai/qdo/tests/test_fence.py:HISS-04:fn:TickOrderingTests.test_safety_precedes_slow_catalogue_footprint_and_pool_io#1"
+    },
+    {
+      "rule_id": "HISS-04",
+      "file_path": "apps/ai/qdo/tests/test_fence.py",
+      "line_number": 1021,
+      "symbol": "test_both_publishers_enabled_either_failure_blocks_load_and_swap",
+      "message": "Function 'test_both_publishers_enabled_either_failure_blocks_load_and_swap' (62 LOC) exceeds HISS-04 / NASA Rule 4 limit of 60 LOC",
+      "anchor": "fn:TickOrderingTests.test_both_publishers_enabled_either_failure_blocks_load_and_swap",
+      "fingerprint": "apps/ai/qdo/tests/test_fence.py:HISS-04:fn:TickOrderingTests.test_both_publishers_enabled_either_failure_blocks_load_and_swap#1"
+    }
+  ]
+}

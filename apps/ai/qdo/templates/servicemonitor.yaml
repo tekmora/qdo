@@ -1,0 +1,23 @@
+{{- if and .Values.enabled .Values.monitoring.enabled }}
+# QDO exports its OWN decision series (qdo_*) on the metrics port. These are the
+# controller-overhead / fairness / fence-gap gauges the PN-04 start gates need.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "qdo.instanceName" . }}
+  namespace: ai
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+spec:
+  namespaceSelector:
+    matchNames: ["ai"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+      scheme: http
+{{- end }}

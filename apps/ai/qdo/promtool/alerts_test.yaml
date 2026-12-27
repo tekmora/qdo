@@ -1,0 +1,112 @@
+# PromQL behavior tests for the chart-owned QDO PrometheusRule. The repo's
+# run-promtool-tests hook renders templates/prometheusrule.yaml with DEFAULT
+# values (the B60 lane, instance name qdo) and extracts its groups into
+# qdo.rules.yaml before evaluating this suite.
+#
+# The suite exists for #3792. One QDO arbiter runs per GPU device (ADR-0062 §3),
+# so this chart is installed twice and BOTH PrometheusRules evaluate in the same
+# Prometheus. While the qdo_* selectors were bare, each rule matched the other
+# card's series as well: one fault raised two identical alerts, and each was as
+# likely to arrive carrying the other lane's description. Every test below feeds
+# BOTH lanes the fault at once and requires exactly the B60 alert out of this copy.
+rule_files:
+  - qdo.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    name: the poll-failure alert scores only its own lane
+    input_series:
+      - series: 'qdo_last_poll_success{job="qdo",namespace="ai"}'
+        values: '0+0x20'
+      - series: 'qdo_last_poll_success{job="qdo-b580",namespace="ai"}'
+        values: '0+0x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: QdoPollFailing
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: QdoPollFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: qdo
+              namespace: ai
+              job: qdo
+            exp_annotations:
+              summary: "QDO arbiter qdo cannot observe its llama-swap lane"
+              description: "The controller's last control tick failed against the llama-swap JSON APIs for 10m (qdo_last_poll_success=0). It is making no arbitration decisions. Check llama-swap reachability and qdo_poll_errors_total."
+
+  # The critical one. A spill page that names the wrong card sends the operator
+  # to the wrong GPU during the ~16x xe throughput collapse.
+  - interval: 1m
+    name: the VRAM spill alert names the card that is actually spilling
+    input_series:
+      - series: 'qdo_vram_spill_suspected{job="qdo",namespace="ai"}'
+        values: '1+0x10'
+      - series: 'qdo_vram_spill_suspected{job="qdo-b580",namespace="ai"}'
+        values: '1+0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: QdoVramSpillSuspected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: QdoVramSpillSuspected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: qdo
+              namespace: ai
+              job: qdo
+            exp_annotations:
+              summary: "VRAM is spilling on the qdo lane (used exceeds capacity)"
+              description: "cgroup-dmem VRAM used has exceeded the qdo card capacity threshold — two whole-card engines likely co-resident, causing the ~16x xe throughput collapse. This is the thrash/wedge condition. Check /running, qdo_resident_model and the llama-swap matrix."
+
+  - interval: 1m
+    name: the livelock backoff alert scores only its own lane
+    input_series:
+      - series: 'qdo_livelock_backoff_active{job="qdo",namespace="ai"}'
+        values: '1+0x25'
+      - series: 'qdo_livelock_backoff_active{job="qdo-b580",namespace="ai"}'
+        values: '1+0x25'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: QdoLivelockBackoffEngaged
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: QdoLivelockBackoffEngaged
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: qdo
+              namespace: ai
+              job: qdo
+            exp_annotations:
+              summary: "QDO arbiter qdo livelock backoff is damping swap oscillation"
+              description: "The controller detected too many swaps in its window and extended minimum residency for 15m+. Something is driving rapid engine flips — review qdo_swaps_total, the arbitrated priorities and minResidencySeconds."
+
+  # increase() over 1h against a counter climbing 1/min: > 10 from ~11m, and the
+  # 30m `for` means the alert lands at 30m+, not before.
+  - interval: 1m
+    name: the blocked-swap alert scores only its own lane
+    input_series:
+      - series: 'qdo_swap_blocked_no_fence_total{job="qdo",namespace="ai"}'
+        values: '0+1x80'
+      - series: 'qdo_swap_blocked_no_fence_total{job="qdo-b580",namespace="ai"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: QdoSwapBlockedNoFence
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: QdoSwapBlockedNoFence
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              component: qdo
+              namespace: ai
+              job: qdo
+            exp_annotations:
+              summary: "QDO arbiter qdo fair swaps are blocked by the missing admission fence"
+              description: "A fair swap was authorized but the resident would not drain. This measures the worker-local admission gap; do not enable the logical-model Redis fence until enforcement is deployment-aware."

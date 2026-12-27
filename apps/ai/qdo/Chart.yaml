@@ -1,0 +1,23 @@
+apiVersion: v2
+name: qdo
+description: |
+  QDO (Queue-Drain Optimizer) — a per-card swap-arbitration controller.
+  Polls one llama-swap lane, learns fresh, stable sole-resident model
+  footprints, and publishes the whole pool's measured cross-card fit.
+  Observation is the default. When enforcement is enabled, the controller
+  waits for in-flight work to drain and respects minimum residency before
+  requesting a model swap through the llama-swap API.
+type: application
+version: 0.2.0
+appVersion: "0.1.0"
+keywords:
+  - llm
+  - gpu
+  - scheduler
+  - llama-swap
+maintainers:
+  - name: tekmora
+sources:
+  - https://github.com/tekmora/qdo
+annotations:
+  artifacthub.io/license: EUPL-1.2

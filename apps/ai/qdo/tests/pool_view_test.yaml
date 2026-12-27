@@ -1,0 +1,257 @@
+suite: one-pool cross-device view (ADR-0062)
+templates:
+  - templates/deployment.yaml
+  # configmap.yaml backs the deployment's checksum/config include.
+  - templates/configmap.yaml
+tests:
+  - it: keeps every assertion scoped to the controller Deployment
+    template: templates/deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+
+  - it: projects every pooled device's declared measurement source into one instance
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"capacityQuery":"sum(xe_vram_capacity_bytes{node=\"gpu-node-2\"})","name":"b60","source":"prometheus-xe","usedQuery":"sum(xe_vram_used_total_bytes{node=\"gpu-node-2\"})"},{"capacityQuery":"sum(xe_vram_capacity_bytes{node=\"gpu-node-3\"})","name":"b580","source":"prometheus-xe","usedQuery":"sum(xe_vram_used_total_bytes{node=\"gpu-node-3\"})"}]'
+
+  - it: gives every lane instance the identical pool view
+    template: templates/deployment.yaml
+    set:
+      instance: qdo-b580
+      controller:
+        vram:
+          nodeScope: gpu-node-3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"capacityQuery":"sum(xe_vram_capacity_bytes{node=\"gpu-node-2\"})","name":"b60","source":"prometheus-xe","usedQuery":"sum(xe_vram_used_total_bytes{node=\"gpu-node-2\"})"},{"capacityQuery":"sum(xe_vram_capacity_bytes{node=\"gpu-node-3\"})","name":"b580","source":"prometheus-xe","usedQuery":"sum(xe_vram_used_total_bytes{node=\"gpu-node-3\"})"}]'
+
+  - it: bounds the off-cluster read so an unreachable device cannot stall a tick
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_HTTP_TIMEOUT_SECONDS
+            value: "3"
+
+  - it: adds an in-cluster card with one topology entry and no model configuration
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: b60
+              source: prometheus-xe
+              nodeScope: gpu-node-2
+            - name: b580
+              source: prometheus-xe
+              nodeScope: gpu-node-3
+            - name: spare
+              source: prometheus-xe
+              nodeScope: gpu-node-1
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=="QDO_POOL_LANES")].value
+          pattern: '"name":"spare"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name=="QDO_POOL_LANES")].value
+          pattern: 'xe_vram_capacity_bytes\{node=\\"gpu-node-1\\"\}'
+
+  - it: adds an off-cluster device with one topology entry and no model configuration
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: fifth-card
+              source: http-ollama
+              baseUrl: http://192.0.2.200:11434
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"baseUrl":"http://192.0.2.200:11434","name":"fifth-card","source":"http-ollama"}]'
+
+  - it: defaults a lane with no declared source to the in-cluster xe series
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: b60
+              nodeScope: gpu-node-2
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"capacityQuery":"sum(xe_vram_capacity_bytes{node=\"gpu-node-2\"})","name":"b60","source":"prometheus-xe","usedQuery":"sum(xe_vram_used_total_bytes{node=\"gpu-node-2\"})"}]'
+
+  - it: rejects a duplicate lane name
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: b60
+              nodeScope: gpu-node-2
+            - name: b60
+              nodeScope: gpu-node-3
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes contains duplicate lane b60"
+
+  - it: rejects an in-cluster lane without a node scope
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: b60
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes[0] source prometheus-xe needs a nodeScope"
+
+  - it: rejects an off-cluster lane without a base url
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: example-ollama
+              source: http-ollama
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes[0] source http-ollama needs a baseUrl"
+
+  # The template guard is still there as defense in depth, but since #4818 the
+  # values.schema.json enum rejects an unknown source BEFORE any template
+  # renders, so that is the message this asserts on.
+  - it: rejects an unknown measurement source
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: example-ollama
+              source: guesswork
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/controller/pool/lanes/0/source': value must be one of"
+
+  - it: mounts an authenticated lane's token Secret optional and read-only
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: external-gpu
+              source: http-lmstudio
+              baseUrl: http://192.0.2.101:1234
+              tokenSecret: example-lmstudio-token
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: pool-token-external-gpu
+            mountPath: /var/run/secrets/qdo-pool/external-gpu
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: pool-token-external-gpu
+            secret:
+              secretName: example-lmstudio-token
+              optional: true
+              defaultMode: 288  # 0440
+              items:
+                - key: token
+                  path: token
+
+  - it: mounts nothing for lanes without a token Secret
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: external-gpu
+              source: http-lmstudio
+              baseUrl: http://192.0.2.101:1234
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"baseUrl":"http://192.0.2.101:1234","name":"external-gpu","source":"http-lmstudio"}]'
+
+  - it: projects a lane-report lane by its report URL with no token mount
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: external-gpu
+              source: http-lane-report
+              laneReport: http://192.0.2.101:8390/lane/report
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: QDO_POOL_LANES
+            value: '[{"laneReport":"http://192.0.2.101:8390/lane/report","name":"external-gpu","source":"http-lane-report"}]'
+
+  - it: rejects a lane-report lane without its report URL, naming the lane
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: external-gpu
+              source: http-lane-report
+              baseUrl: http://192.0.2.101:1234
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes[0] (external-gpu) source http-lane-report needs a laneReport URL"
+
+  - it: rejects a token Secret on a source that never sends it
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: example-ollama
+              source: http-ollama
+              baseUrl: http://192.0.2.167:11434
+              tokenSecret: some-token
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes[0] tokenSecret is only read by source http-lmstudio"
+
+  - it: rejects a token Secret on a lane whose name cannot name a volume
+    template: templates/deployment.yaml
+    set:
+      controller:
+        pool:
+          lanes:
+            - name: Example_LMStudio
+              source: http-lmstudio
+              baseUrl: http://192.0.2.101:1234
+              tokenSecret: example-lmstudio-token
+    asserts:
+      - failedTemplate:
+          errorMessage: "controller.pool.lanes[0] with a tokenSecret needs a lowercase DNS-label name of at most 42 characters"

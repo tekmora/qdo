@@ -1,0 +1,19 @@
+version = 1
+
+# The repository's own files. A file's own SPDX header, where it has one, takes
+# precedence.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 lusoris <lusoris@pm.me>"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# A packed copy of the Praetor source, which holds third-party code under MIT: interfig, and a
+# bundled player with React, react-dom and scheduler. Their notices are inside the archive.
+[[annotations]]
+path = ".devcontainer/praetor-source.*.b64"
+SPDX-FileCopyrightText = [
+  "2026 lusoris <lusoris@pm.me>",
+  "2025 Vectorize AI, Inc.",
+  "Meta Platforms, Inc. and affiliates",
+]
+SPDX-License-Identifier = "EUPL-1.2 AND MIT"

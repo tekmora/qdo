@@ -1,0 +1,30 @@
+# Weekly check of the expiry date of the Harbor robot that release.yml uses to copy
+# the chart. It fails from 14 days before the date, so that the robot is renewed
+# before a release needs it. It reads variables only, no secret.
+name: Chart copy robot expiry
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  expiry:
+    name: Check robot expiry date
+    if: vars.QDO_HARBOR_MIRROR == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: chart-mirror
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail 14 days before the robot expires
+        env:
+          ROBOT_EXPIRES: ${{ vars.HARBOR_ROBOT_EXPIRES }}
+        run: python3 tools/release/robot_expiry.py --strict --expires "$ROBOT_EXPIRES"

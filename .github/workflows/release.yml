@@ -1,0 +1,405 @@
+# Helm chart release workflow for apps/ai/qdo.
+#
+# Job `package` runs on chart pull requests and `v*` tag pushes: it lints and
+# renders both chart lanes (`values.yaml`, and `values.yaml` + `values-b580.yaml`),
+# checks on tags that the tag matches `v` + Chart.yaml version, packages the
+# chart, ensures `LICENSE` is inside the archive, generates a Syft SPDX JSON
+# SBOM listing the unpacked files, and uploads the `.tgz` + SBOM artifact.
+#
+# Job `publish` runs on `v*` tag pushes only: it requires non-empty Cosign
+# key-pair secrets up front, refuses a tag on a commit that is not on `main`,
+# downloads the packaged artifact without rebuilding, refuses if the chart
+# version already exists in `ghcr.io/tekmora/qdo-charts/qdo` or the package is there
+# but not private, pushes the chart to GHCR, signs the pushed digest with Cosign without
+# transparency-log upload, verifies the signature against `tools/release/cosign.pub`,
+# pulls the chart back by digest to verify SHA-256 and rendered template parity
+# for both lanes, confirms through the GitHub API that package visibility is
+# `private`, creates a draft GitHub Release with the `.tgz`, SBOM, and digest
+# notes, and publishes the release last.
+#
+# With the QDO_HARBOR_MIRROR repository variable set to true, job `mirror` copies the published digest and its signature to the private Harbor
+# project that the cluster reads. It runs after `publish`, or by hand on `main` for a
+# digest signed with the release key; a run by hand writes only with `apply`. Its Harbor
+# login is in the environment `chart-mirror`, which GitHub opens for `main` and `v*`
+# tags only, so a pull request cannot read it.
+name: Release Helm chart
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "apps/ai/qdo/**"
+      - ".github/workflows/release.yml"
+      - "tools/release/**"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Digest of a released chart to copy to Harbor, sha256:<64 hex>
+        required: true
+        type: string
+      apply:
+        description: Write the copy. Without it the run only checks.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: Package Helm chart and SBOM
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Stop on a draft pull request
+        if: github.event.pull_request.draft == true
+        shell: bash
+        env:
+          TITLE: Gate not run on a draft
+          MESSAGE: >-
+            The gate did not run because the pull request is a draft.
+            It runs when the pull request is marked ready for review.
+        run: |
+          echo "::error title=$TITLE::$MESSAGE"
+          echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+          checksum-policy: required
+
+      - name: Install Syft from a pinned archive
+        env:
+          SYFT_VERSION: 1.54.0
+          SYFT_SHA256: 54a87372498168b2d033e876fd41fa4e8035b872699e525a57046e1f2f09c860
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --retry 3 --output "$archive" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$SYFT_SHA256" "$archive" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/syft-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/syft-bin" syft
+          echo "$RUNNER_TEMP/syft-bin" >> "$GITHUB_PATH"
+
+      - name: Lint and render both chart lanes
+        run: |
+          set -euo pipefail
+          helm lint --strict apps/ai/qdo -f apps/ai/qdo/values.yaml
+          helm lint --strict apps/ai/qdo -f apps/ai/qdo/values.yaml -f apps/ai/qdo/values-b580.yaml
+          helm template qdo apps/ai/qdo -f apps/ai/qdo/values.yaml > "$RUNNER_TEMP/lane-default.yaml"
+          helm template qdo apps/ai/qdo -f apps/ai/qdo/values.yaml -f apps/ai/qdo/values-b580.yaml > "$RUNNER_TEMP/lane-b580.yaml"
+
+      - name: Verify tag matches Chart.yaml version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py check-tag \
+            --chart apps/ai/qdo/Chart.yaml \
+            --tag "$TAG_NAME"
+
+      - name: Package chart and verify archive contents
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          helm package apps/ai/qdo --destination "$RUNNER_TEMP/dist"
+          python3 tools/release/chart_release.py verify-package \
+            --chart apps/ai/qdo/Chart.yaml \
+            --dist-dir "$RUNNER_TEMP/dist" \
+            --unpack-dir "$RUNNER_TEMP/unpacked" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Generate and verify SPDX SBOM
+        env:
+          SYFT_FILE_METADATA_SELECTION: all
+        run: |
+          set -euo pipefail
+          syft scan "dir:$RUNNER_TEMP/unpacked" \
+            --base-path "$RUNNER_TEMP/unpacked" \
+            --source-name qdo \
+            --source-version "$CHART_VERSION" \
+            --output "spdx-json=$CHART_SBOM"
+          python3 tools/release/chart_release.py verify-sbom --sbom "$CHART_SBOM"
+
+      - name: Upload chart package and SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qdo-chart-release
+          path: |
+            ${{ runner.temp }}/dist/qdo-*.tgz
+            ${{ runner.temp }}/dist/qdo-*.spdx.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish signed chart and release
+    needs: package
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      digest: ${{ steps.release.outputs.digest }}
+    steps:
+      - name: Require Cosign signing secrets
+        env:
+          HAS_COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
+          HAS_COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_COSIGN_PRIVATE_KEY" != "true" ] || [ "$HAS_COSIGN_PASSWORD" != "true" ]; then
+            echo "::error::COSIGN_PRIVATE_KEY and COSIGN_PASSWORD secrets must both be non-empty"
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Refuse a tag on a commit that is not on main
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::the tagged commit is not on main; tag a merged commit"
+            exit 1
+          fi
+
+      - name: Download chart package and SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qdo-chart-release
+          path: ${{ runner.temp }}/artifact
+
+      - name: Validate downloaded release artifact
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py resolve-artifact \
+            --chart apps/ai/qdo/Chart.yaml \
+            --tag "$TAG_NAME" \
+            --artifact-dir "$RUNNER_TEMP/artifact" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+          checksum-policy: required
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Refuse if chart version already exists in registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py check-registry-absent \
+            --registry https://ghcr.io \
+            --repository tekmora/qdo-charts/qdo \
+            --version "$CHART_VERSION" \
+            --username "$REGISTRY_USER" \
+            --token-env GITHUB_TOKEN
+
+      - name: Refuse to push into a package that is not private
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API: ${{ github.api_url }}
+          PACKAGE_OWNER: tekmora
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py verify-private-or-new \
+            --api-url "$GITHUB_API" \
+            --owner "$PACKAGE_OWNER" \
+            --package qdo-charts/qdo \
+            --token-env GITHUB_TOKEN
+
+      - name: Log in to GHCR and push chart
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | helm registry login ghcr.io \
+            --username "$REGISTRY_USER" --password-stdin
+          printf '%s' "$GITHUB_TOKEN" | cosign login ghcr.io \
+            --username "$REGISTRY_USER" --password-stdin
+          helm push "$CHART_TGZ" oci://ghcr.io/tekmora/qdo-charts \
+            2>&1 | tee "$RUNNER_TEMP/helm-push.log"
+          python3 tools/release/chart_release.py parse-push-digest \
+            --log "$RUNNER_TEMP/helm-push.log" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Sign pushed chart digest
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cosign signing-config create --out "$RUNNER_TEMP/signing-config.json"
+          cosign sign --key env://COSIGN_PRIVATE_KEY \
+            --signing-config "$RUNNER_TEMP/signing-config.json" \
+            --yes \
+            "ghcr.io/tekmora/qdo-charts/qdo@$CHART_DIGEST"
+
+      - name: Verify chart signature on pushed digest
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --key tools/release/cosign.pub \
+            --insecure-ignore-tlog \
+            "ghcr.io/tekmora/qdo-charts/qdo@$CHART_DIGEST"
+
+      - name: Pull chart by digest and verify templates
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/pulled"
+          helm pull "oci://ghcr.io/tekmora/qdo-charts/qdo@$CHART_DIGEST" \
+            --destination "$RUNNER_TEMP/pulled"
+          python3 tools/release/chart_release.py verify-pulled \
+            --pushed-tgz "$CHART_TGZ" \
+            --pulled-dir "$RUNNER_TEMP/pulled" \
+            --checkout-chart apps/ai/qdo
+
+      - name: Verify GHCR package visibility is private
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API: ${{ github.api_url }}
+          PACKAGE_OWNER: tekmora
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py verify-visibility \
+            --api-url "$GITHUB_API" \
+            --owner "$PACKAGE_OWNER" \
+            --package qdo-charts/qdo \
+            --token-env GITHUB_TOKEN
+
+      - name: Create draft GitHub Release with assets and publish
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API: ${{ github.api_url }}
+          GITHUB_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/chart_release.py publish-release \
+            --api-url "$GITHUB_API" \
+            --repository "$GITHUB_REPO" \
+            --tag "$TAG_NAME" \
+            --tgz "$CHART_TGZ" \
+            --sbom "$CHART_SBOM" \
+            --digest "$CHART_DIGEST" \
+            --oci-repository ghcr.io/tekmora/qdo-charts/qdo \
+            --token-env GITHUB_TOKEN
+          echo "digest=$CHART_DIGEST" >> "$GITHUB_OUTPUT"
+
+  mirror:
+    name: Copy signed chart to Harbor
+    needs: publish
+    # Without a status function GitHub skips this job whenever `publish` was skipped.
+    if: >-
+      !cancelled() && vars.QDO_HARBOR_MIRROR == 'true' &&
+      ((github.event_name == 'push' && needs.publish.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: chart-mirror
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Require the Harbor login and target
+        env:
+          HAS_HARBOR_ROBOT_USER: ${{ secrets.HARBOR_ROBOT_USER != '' }}
+          HAS_HARBOR_ROBOT_TOKEN: ${{ secrets.HARBOR_ROBOT_TOKEN != '' }}
+          HAS_CHART_MIRROR_DEST: ${{ vars.CHART_MIRROR_DEST != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_HARBOR_ROBOT_USER" != "true" ] || [ "$HAS_HARBOR_ROBOT_TOKEN" != "true" ] || [ "$HAS_CHART_MIRROR_DEST" != "true" ]; then
+            echo "::error::environment chart-mirror needs HARBOR_ROBOT_USER, HARBOR_ROBOT_TOKEN and CHART_MIRROR_DEST"
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the robot expiry date
+        env:
+          ROBOT_EXPIRES: ${{ vars.HARBOR_ROBOT_EXPIRES }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/robot_expiry.py --expires "$ROBOT_EXPIRES"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Install ORAS from a pinned archive
+        env:
+          ORAS_VERSION: 1.5.0
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/oras.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 120 --retry 3 --output "$archive" \
+            "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$ORAS_SHA256" "$archive" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/oras-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/oras-bin" oras
+          echo "$RUNNER_TEMP/oras-bin" >> "$GITHUB_PATH"
+
+      - name: Copy chart and signature by digest
+        env:
+          SOURCE_REGISTRY_USER: ${{ github.actor }}
+          SOURCE_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEST_REGISTRY_USER: ${{ secrets.HARBOR_ROBOT_USER }}
+          DEST_REGISTRY_TOKEN: ${{ secrets.HARBOR_ROBOT_TOKEN }}
+          CHART_MIRROR_DEST: ${{ vars.CHART_MIRROR_DEST }}
+          CHART_DIGEST: ${{ github.event_name == 'push' && needs.publish.outputs.digest || inputs.digest }}
+          APPLY: ${{ github.event_name == 'push' || inputs.apply }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [ "$APPLY" = "true" ]; then
+            options+=(--apply)
+          fi
+          python3 tools/release/mirror_chart.py \
+            --source ghcr.io/tekmora/qdo-charts/qdo \
+            --dest "$CHART_MIRROR_DEST" \
+            --digest "$CHART_DIGEST" \
+            "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

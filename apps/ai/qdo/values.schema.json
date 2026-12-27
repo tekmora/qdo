@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "qdo values",
+  "description": "Fail-fast bounds for the settings whose wrong value is only discovered at runtime: controller.fence.backend raises ValueError in main(), controller.vram.source silently degrades to no VRAM signal, and an unknown lane source is treated as unmanaged. Lane names and nodeScope are already enforced by _helpers.tpl; this schema covers the enums it does not.",
+  "type": "object",
+  "properties": {
+    "controller": {
+      "type": "object",
+      "properties": {
+        "fence": {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "enum": [
+                "none",
+                "litellm-redis"
+              ]
+            }
+          }
+        },
+        "vram": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "none",
+                "prometheus"
+              ]
+            },
+            "footprintMinBytes": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "engineQueue": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "llamaswap"
+              ]
+            },
+            "exporterPort": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            },
+            "exporterMaxStaleSeconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "allowance": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "allowanceRatio": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 4
+            },
+            "kvKneeThreshold": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "probeTimeoutSeconds": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "pool": {
+          "type": "object",
+          "properties": {
+            "lanes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source": {
+                    "enum": [
+                      "prometheus-xe",
+                      "http-ollama",
+                      "http-lmstudio",
+                      "http-lane-report"
+                    ]
+                  },
+                  "laneReport": {
+                    "type": "string",
+                    "pattern": "^https?://"
+                  },
+                  "tokenSecret": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "generated_at": 1700000000,
+  "runtime": {
+    "kind": "lmstudio",
+    "version": "0.1.0"
+  },
+  "loaded": [],
+  "installed": [
+    {
+      "model": "example-chat",
+      "size_bytes": 4294967296
+    }
+  ],
+  "footprints": [],
+  "devices": [
+    {
+      "vendor": "intel",
+      "index": 0,
+      "total_bytes": 8589934592,
+      "used_bytes": 1073741824,
+      "free_bytes": 7516192768
+    },
+    {
+      "vendor": "intel",
+      "index": 1,
+      "total_bytes": 1073741824,
+      "used_bytes": 0,
+      "free_bytes": 1073741824
+    }
+  ],
+  "lan": {
+    "in_flight": 0,
+    "in_flight_by_model": {},
+    "unattributed_calls": 0,
+    "calls_while_local_active": 0
+  },
+  "local": {
+    "active": false,
+    "models": [],
+    "until_seconds": null,
+    "reasons": []
+  },
+  "machine": {
+    "busy": false,
+    "reasons": [],
+    "last_input_age_seconds": 60,
+    "busy_since": null,
+    "leases": []
+  }
+}

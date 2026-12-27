@@ -1,0 +1,226 @@
+---
+# Verification gate: runs `make verify-all`, the same target a contributor
+# runs locally. The branch ruleset (.github/rulesets/main.json) requires both
+# jobs of this workflow before a merge to main; the local hooks are the other
+# barrier.
+# Pull requests run on GitHub-hosted machines. The standards engine is built here from
+# one pinned commit of its public repository; no released binary and no
+# moving branch is trusted.
+#
+# Both the verification and security jobs run on every pull request.
+name: Verification gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Published Praetor commit that builds the praetorctl this gate pins. The
+  # name is the one the engine's hook launcher reads
+  # (.config/lefthook/engine.sh), so the local hooks and `make verify-all`
+  # run this same commit and not whatever praetorctl is on PATH.
+  PRAETOR_REF: "5e95dec491f2ad2f1a39d6f8835b86ddcf3bf771"
+
+jobs:
+  verify:
+    name: Verification gate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Stop on a draft pull request
+        if: github.event.pull_request.draft == true
+        shell: bash
+        env:
+          TITLE: Gate not run on a draft
+          MESSAGE: >-
+            The gate did not run because the pull request is a draft.
+            It runs when the pull request is marked ready for review.
+        run: |
+          echo "::error title=$TITLE::$MESSAGE"
+          echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # Full history: the sign-off step reads every commit of the pull request.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare Praetor source for praetorctl
+        uses: ./.github/actions/praetor-source
+        with:
+          ref: ${{ env.PRAETOR_REF }}
+
+      - name: Build pinned praetorctl from the published Praetor commit
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=readonly
+        run: |
+          test "$(git -C praetor-src rev-parse HEAD)" = "$PRAETOR_REF"
+          mkdir -p "$RUNNER_TEMP/bin"
+          # go vet first: the Go compiler has no warnings, so vet is the
+          # warnings-as-errors form for the one Go build this gate runs.
+          ( cd praetor-src && go mod download && go mod verify \
+            && go vet ./... \
+            && go build -trimpath -buildvcs=false \
+              -o "$RUNNER_TEMP/bin/praetorctl" ./cmd/standardsctl )
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          # The Praetor checkout is a build input only; the audit must not
+          # read it as content of this repository.
+          rm -rf praetor-src
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+          checksum-policy: required
+
+      # PRAETORCTL names the binary built above. Without it the Makefile
+      # asks the hook launcher, which would install the pinned commit a
+      # second time through the Go module proxy.
+      - name: Verification gate
+        run: make verify-all PRAETORCTL="$RUNNER_TEMP/bin/praetorctl"
+
+      - name: Sign-off on pull request commits
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          # An assignment stops the step when git rev-list fails; a loop over
+          # the command itself would run zero times and pass.
+          commits="$(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA")"
+          for sha in $commits; do
+            # A here-string also holds under pipefail, where an early exit of
+            # grep -q can fail a piped git log.
+            if ! grep -q '^Signed-off-by: ' \
+              <<< "$(git log -1 --format=%B "$sha")"; then
+              echo "::error::commit $sha lacks a Signed-off-by trailer"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  scan:
+    name: Security scanners
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      # Same draft step as job verify, word for word: a job-level condition
+      # would report a skipped draft as a success, and the checkpoint planner
+      # reads this exact title and message as "draft pending".
+      - name: Stop on a draft pull request
+        if: github.event.pull_request.draft == true
+        shell: bash
+        env:
+          TITLE: Gate not run on a draft
+          MESSAGE: >-
+            The gate did not run because the pull request is a draft.
+            It runs when the pull request is marked ready for review.
+        run: |
+          echo "::error title=$TITLE::$MESSAGE"
+          echo "$MESSAGE" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # Full history for gitleaks.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare Praetor source for scanners
+        uses: ./.github/actions/praetor-source
+        with:
+          ref: ${{ env.PRAETOR_REF }}
+
+      # Same version Praetor's own CI pins.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      # tools/go/go.mod + .config/semgrep at PRAETOR_REF = one version source;
+      # bumping PRAETOR_REF moves scanners too.
+      - name: Build the scanners Praetor pins
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+          GOFLAGS: -mod=readonly
+        run: |
+          test "$(git -C praetor-src rev-parse HEAD)" = "$PRAETOR_REF"
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          (
+            cd praetor-src &&
+              go mod download -modfile=tools/go/go.mod &&
+              go build -modfile=tools/go/go.mod -trimpath -o "$bin/" \
+                github.com/zricethezav/gitleaks/v8
+          )
+          venv="$RUNNER_TEMP/semgrep"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install --disable-pip-version-check \
+            -r praetor-src/.config/semgrep/requirements.txt
+          ln -s "$venv/bin/semgrep" "$bin/semgrep"
+          cp praetor-src/.config/semgrep/hiss-invariants.yml \
+            "$RUNNER_TEMP/semgrep-rules.yml"
+          echo "$bin" >> "$GITHUB_PATH"
+          # Build input only; scanners must not read it.
+          rm -rf praetor-src
+
+      # Key built at run time so no secret-shaped literal enters this file or
+      # history; exit code 3 tells a finding apart from a gitleaks error
+      # (exit 1).
+      - name: gitleaks self-test (planted findings must fail)
+        run: |
+          planted="$RUNNER_TEMP/gitleaks-planted"
+          mkdir -p "$planted"
+          key="AKIA$(head -c 10 /dev/urandom | base32 | head -c 16)"
+          printf 'aws_access_key_id = %s\n' "$key" > "$planted/config.ini"
+          rc=0
+          gitleaks dir --no-banner --redact --exit-code 3 "$planted" || rc=$?
+          if [ "$rc" -ne 3 ]; then
+            echo "::error::gitleaks missed the planted key (exit $rc, want 3)"
+            exit 1
+          fi
+
+      # -m also reads merge commit diffs (Praetor declared-linters audit
+      # requires it).
+      - name: gitleaks (full history)
+        run: gitleaks git --log-opts="-m" --redact --exit-code 1 --no-banner .
+
+      # Exit 1 = findings with --error; 2+ = semgrep error.
+      - name: semgrep self-test (planted findings must fail)
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          planted="$RUNNER_TEMP/semgrep-planted"
+          mkdir -p "$planted"
+          printf 'def run(expr):\n    return eval(expr)\n' \
+            > "$planted/planted.py"
+          rc=0
+          semgrep scan --config "$RUNNER_TEMP/semgrep-rules.yml" --error \
+            --metrics=off --disable-version-check "$planted" || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::semgrep missed the planted eval (exit $rc, want 1)"
+            exit 1
+          fi
+
+      - name: semgrep scan
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          semgrep scan --config "$RUNNER_TEMP/semgrep-rules.yml" --error \
+            --metrics=off --disable-version-check .

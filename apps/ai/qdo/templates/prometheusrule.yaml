@@ -1,0 +1,99 @@
+{{- if and .Values.enabled .Values.monitoring.enabled }}
+# Availability uses kube-state-metrics + target health; the rest use only the
+# qdo_* series the controller itself exports. No invented series.
+#
+# EVERY selector carries job=<instance>. One QDO runs per GPU device
+# (ADR-0062 §3), so this chart is installed twice and both PrometheusRules
+# evaluate in the same Prometheus. Bare `qdo_x == 1` therefore matched BOTH
+# lanes from BOTH rules: one fault raised two identical alerts, and each was
+# as likely to carry the other card's description (issue #3792).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "qdo.instanceName" . }}
+  namespace: ai
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+spec:
+  groups:
+    - name: {{ include "qdo.instanceName" . }}
+      rules:
+        - alert: QdoDown
+          expr: kube_deployment_status_replicas_available{namespace="ai", deployment="{{ include "qdo.instanceName" . }}"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: qdo
+          annotations:
+            summary: "QDO arbiter {{ include "qdo.instanceName" . }} has no available replica"
+            description: "The {{ include "qdo.instanceName" . }} swap-arbitration controller has had zero available replicas for 10m. This is fail-safe (llama-swap reverts to its own reactive behavior), but arbitration is off. Check the pod and its config ConfigMap."
+
+        - alert: QdoNoMetrics
+          expr: absent(up{job="{{ include "qdo.instanceName" . }}", namespace="ai"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+            component: qdo
+          annotations:
+            summary: "QDO arbiter {{ include "qdo.instanceName" . }} metrics are not scrapeable"
+            description: "Prometheus has not scraped the qdo ServiceMonitor target for 15m. Verify the Service endpoints and /metrics response."
+
+        - alert: QdoPollFailing
+          expr: qdo_last_poll_success{job="{{ include "qdo.instanceName" . }}", namespace="ai"} == 0
+          for: 10m
+          labels:
+            severity: warning
+            component: qdo
+          annotations:
+            summary: "QDO arbiter {{ include "qdo.instanceName" . }} cannot observe its llama-swap lane"
+            description: "The controller's last control tick failed against the llama-swap JSON APIs for 10m (qdo_last_poll_success=0). It is making no arbitration decisions. Check llama-swap reachability and qdo_poll_errors_total."
+
+        - alert: QdoLivelockBackoffEngaged
+          expr: qdo_livelock_backoff_active{job="{{ include "qdo.instanceName" . }}", namespace="ai"} == 1
+          for: 15m
+          labels:
+            severity: warning
+            component: qdo
+          annotations:
+            summary: "QDO arbiter {{ include "qdo.instanceName" . }} livelock backoff is damping swap oscillation"
+            description: "The controller detected too many swaps in its window and extended minimum residency for 15m+. Something is driving rapid engine flips — review qdo_swaps_total, the arbitrated priorities and minResidencySeconds."
+
+        - alert: QdoEngineStalled
+          # BUG-39 signature (2026-08-28): a faulted xe engine keeps ACCEPTING
+          # graphs while completing none; health stays 200, so nothing else
+          # reacts. Queue depth from QDO's direct child probe, completions from
+          # ovms_graph_processing_time_us_count. Fifteen minutes with work held
+          # and zero completions is far past the slowest measured generation.
+          expr: |
+            qdo_engine_queued{job="{{ include "qdo.instanceName" . }}", namespace="ai"} > 0
+              and on (model)
+            increase(qdo_engine_graphs_completed_total{job="{{ include "qdo.instanceName" . }}", namespace="ai"}[15m]) == 0
+          for: 15m
+          labels:
+            severity: critical
+            component: qdo
+          annotations:
+            summary: "Engine {{ "{{ $labels.model }}" }} holds queued work but has completed nothing for 15m"
+            description: "QDO measures graphs queued beyond the child's slots while the child's completed-graph counter has not moved for 15 minutes. On 2026-08-28 this was a faulted B60 xe compute engine (dmesg: Engine reset, Fault response) that only a node reboot cleared. Check dmesg on the node first; do not reload llama-swap into the same engine."
+
+        - alert: QdoSwapBlockedNoFence
+          expr: increase(qdo_swap_blocked_no_fence_total{job="{{ include "qdo.instanceName" . }}", namespace="ai"}[1h]) > 10
+          for: 30m
+          labels:
+            severity: info
+            component: qdo
+          annotations:
+            summary: "QDO arbiter {{ include "qdo.instanceName" . }} fair swaps are blocked by the missing admission fence"
+            description: "A fair swap was authorized but the resident would not drain. This measures the worker-local admission gap; do not enable the logical-model Redis fence until enforcement is deployment-aware."
+
+        - alert: QdoVramSpillSuspected
+          expr: qdo_vram_spill_suspected{job="{{ include "qdo.instanceName" . }}", namespace="ai"} == 1
+          for: 2m
+          labels:
+            severity: critical
+            component: qdo
+          annotations:
+            summary: "VRAM is spilling on the {{ include "qdo.instanceName" . }} lane (used exceeds capacity)"
+            description: "cgroup-dmem VRAM used has exceeded the {{ include "qdo.instanceName" . }} card capacity threshold — two whole-card engines likely co-resident, causing the ~16x xe throughput collapse. This is the thrash/wedge condition. Check /running, qdo_resident_model and the llama-swap matrix."
+{{- end }}

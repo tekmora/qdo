@@ -1,0 +1,227 @@
+{{- if .Values.enabled }}
+# One controller replica. It holds no lock and is not in the request path, so a
+# restart is safe: llama-swap reverts to its own reactive behavior meanwhile.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "qdo.instanceName" . }}
+  namespace: ai
+  labels:
+    app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+    app.kubernetes.io/part-of: ai-b60
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "qdo.instanceName" . }}
+        app.kubernetes.io/part-of: ai-b60
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "qdo.instanceName" . }}
+      # Run beside the card this instance arbitrates. DERIVED from the lane's
+      # already-declared controller.vram.nodeScope — not a new pin: adding a card
+      # is still one lane entry and the arbiter follows it automatically.
+      # Keep the controller near its GPU so telemetry does not cross sites.
+      nodeSelector:
+        kubernetes.io/hostname: {{ required "controller.vram.nodeScope must name the node whose card this instance arbitrates" .Values.controller.vram.nodeScope }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ include "qdo.instanceName" . }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}@{{ required "image.digest must be pinned" .Values.image.digest }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python3", "-u", "/app/qdo.py"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: PYTHONPATH
+              value: /app
+            # Read-only rootfs + no writable /app: keep the interpreter from
+            # writing bytecode next to the mounted scripts.
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: QDO_LLAMASWAP_BASE_URL
+              value: {{ .Values.llamaSwap.baseUrl | quote }}
+            - name: QDO_ENFORCE
+              value: {{ .Values.enforce | quote }}
+            - name: QDO_FENCE_BACKEND
+              value: {{ .Values.controller.fence.backend | quote }}
+            - name: QDO_FENCE_TTL_SECONDS
+              value: {{ .Values.controller.fence.ttlSeconds | quote }}
+            # Fence writes and footprint learning independently reuse Redis.
+            - name: QDO_FENCE_REDIS_HOST
+              value: {{ .Values.controller.fence.redis.host | quote }}
+            - name: QDO_FENCE_REDIS_PORT
+              value: {{ .Values.controller.fence.redis.port | quote }}
+            - name: QDO_FENCE_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.controller.fence.redis.passwordSecret.name }}
+                  key: {{ .Values.controller.fence.redis.passwordSecret.key }}
+            # Lane-scoped steering: publish only THIS lane's admit table. Gated
+            # on the Redis host above, not on the retired group fence.
+            - name: QDO_LANE_ADMIT_ENABLED
+              value: {{ .Values.controller.laneAdmit.enabled | quote }}
+            - name: QDO_LANE_NAME
+              value: {{ include "qdo.laneName" . | quote }}
+            - name: QDO_LANE_ADMIT_TTL_SECONDS
+              value: {{ .Values.controller.laneAdmit.ttlSeconds | quote }}
+            - name: QDO_CO_RESIDENCY_ENABLED
+              value: {{ .Values.controller.coResidency.enabled | quote }}
+            - name: QDO_CO_RESIDENCY_ALLOWED_SETS
+              value: {{ .Values.controller.coResidency.allowedSets | toJson | quote }}
+            - name: QDO_WARM_ENABLED
+              value: {{ .Values.controller.warm.enabled | quote }}
+            - name: QDO_POLL_INTERVAL_SECONDS
+              value: {{ .Values.controller.pollIntervalSeconds | quote }}
+            - name: QDO_MIN_RESIDENCY_SECONDS
+              value: {{ .Values.controller.minResidencySeconds | quote }}
+            # Residency scales with each engine's own measured load cost; the
+            # floor above and this ceiling bound the derivation both ways.
+            - name: QDO_LOAD_COST_MULTIPLIER
+              value: {{ .Values.controller.loadCostMultiplier | quote }}
+            - name: QDO_MAX_RESIDENCY_SECONDS
+              value: {{ .Values.controller.maxResidencySeconds | quote }}
+            - name: QDO_DEFAULT_MAX_WAIT_SECONDS
+              value: {{ .Values.controller.defaultMaxWaitSeconds | quote }}
+            - name: QDO_DEMAND_TTL_SECONDS
+              value: {{ .Values.controller.demandTtlSeconds | quote }}
+            - name: QDO_METRICS_PORT
+              value: {{ .Values.controller.metricsPort | quote }}
+            - name: QDO_LIVELOCK_WINDOW_SECONDS
+              value: {{ .Values.controller.livelock.windowSeconds | quote }}
+            - name: QDO_LIVELOCK_MAX_SWAPS
+              value: {{ .Values.controller.livelock.maxSwaps | quote }}
+            - name: QDO_LIVELOCK_BACKOFF_FACTOR
+              value: {{ .Values.controller.livelock.backoffFactor | quote }}
+            - name: QDO_LIVELOCK_BACKOFF_SECONDS
+              value: {{ .Values.controller.livelock.backoffSeconds | quote }}
+            - name: QDO_LIVELOCK_BACKOFF_CAP_SECONDS
+              value: {{ .Values.controller.livelock.backoffCapSeconds | quote }}
+            - name: QDO_HTTP_TIMEOUT_SECONDS
+              value: {{ .Values.controller.httpTimeoutSeconds | quote }}
+            - name: QDO_VRAM_SOURCE
+              value: {{ .Values.controller.vram.source | quote }}
+            - name: QDO_PROMETHEUS_URL
+              value: {{ .Values.controller.vram.prometheusUrl | quote }}
+            - name: QDO_VRAM_USED_QUERY
+              value: {{ tpl .Values.controller.vram.usedQuery . | quote }}
+            - name: QDO_VRAM_CAPACITY_QUERY
+              value: {{ tpl .Values.controller.vram.capacityQuery . | quote }}
+            - name: QDO_VRAM_FOOTPRINT_QUERY
+              value: {{ tpl .Values.controller.vram.footprintQuery . | quote }}
+            - name: QDO_VRAM_SCRAPE_INTERVAL_SECONDS
+              value: {{ .Values.controller.vram.scrapeIntervalSeconds | quote }}
+            - name: QDO_FOOTPRINT_STABILITY_TOLERANCE
+              value: {{ .Values.controller.vram.footprintStabilityTolerance | quote }}
+            # int64: quote alone prints float64 values >= 1e6 in exponent form.
+            - name: QDO_FOOTPRINT_MIN_BYTES
+              value: {{ .Values.controller.vram.footprintMinBytes | int64 | quote }}
+            {{- with .Values.controller.engineQueue }}
+            - name: QDO_ENGINE_QUEUE_SOURCE
+              value: {{ .source | quote }}
+            - name: QDO_ENGINE_QUEUE_EXPORTER_PORT
+              value: {{ .exporterPort | quote }}
+            - name: QDO_ENGINE_QUEUE_EXPORTER_MAX_STALE_SECONDS
+              value: {{ .exporterMaxStaleSeconds | quote }}
+            - name: QDO_ENGINE_QUEUE_ALLOWANCE
+              value: {{ .allowance | quote }}
+            - name: QDO_ENGINE_QUEUE_ALLOWANCE_RATIO
+              value: {{ .allowanceRatio | quote }}
+            - name: QDO_ENGINE_KV_KNEE_THRESHOLD
+              value: {{ .kvKneeThreshold | quote }}
+            - name: QDO_ENGINE_QUEUE_PROBE_TIMEOUT_SECONDS
+              value: {{ .probeTimeoutSeconds | quote }}
+            {{- end }}
+            - name: QDO_VRAM_HEADROOM_BYTES
+              value: {{ .Values.controller.vram.headroomBytes | int64 | quote }}
+            - name: QDO_VRAM_SPILL_THRESHOLD
+              value: {{ .Values.controller.vram.spillThreshold | quote }}
+            - name: QDO_VRAM_WARM_MIN_HEADROOM_BYTES
+              value: {{ .Values.controller.vram.warmMinHeadroomBytes | quote }}
+            # One pool, every device (ADR-0062): each lane carries the source it
+            # is measured through — the local dmem series re-scoped per node for
+            # in-cluster cards, its own API for off-cluster ones.
+            - name: QDO_POOL_LANES
+              value: {{ include "qdo.poolLanes" . | quote }}
+            - name: QDO_POOL_HTTP_TIMEOUT_SECONDS
+              value: {{ .Values.controller.pool.httpTimeoutSeconds | quote }}
+            - name: QDO_ARBITRATED
+              value: {{ .Values.arbitratedModels | toJson | quote }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.controller.metricsPort }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: {{ .Values.resources.requests.cpu | quote }}
+              memory: {{ .Values.resources.requests.memory }}
+            limits:
+              cpu: {{ .Values.resources.limits.cpu | quote }}
+              memory: {{ .Values.resources.limits.memory }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- range (default (list) (default (dict) .Values.controller.pool).lanes) }}
+            {{- if .tokenSecret }}
+            - name: pool-token-{{ .name }}
+              mountPath: /var/run/secrets/qdo-pool/{{ .name }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
+      volumes:
+        - name: app
+          configMap:
+            name: {{ include "qdo.instanceName" . }}
+            defaultMode: 0444
+        - name: tmp
+          emptyDir: {}
+        {{- range (default (list) (default (dict) .Values.controller.pool).lanes) }}
+        {{- if .tokenSecret }}
+        - name: pool-token-{{ .name }}
+          secret:
+            secretName: {{ .tokenSecret }}
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- end }}
+{{- end }}

@@ -1,0 +1,106 @@
+# Example values. See COUPLING.md for cluster-specific overrides.
+enabled: true
+
+instance: ""
+
+# Observe queue decisions without initiating model swaps.
+enforce: false
+
+image:
+  repository: python
+  tag: "3.15-slim"
+  digest: "sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d"
+  pullPolicy: IfNotPresent
+
+llamaSwap:
+  baseUrl: http://llama-swap.ai.svc.cluster.local:80
+
+controller:
+  coResidency:
+    enabled: true
+    allowedSets:
+      - ["example-chat"]
+      - ["example-batch"]
+
+  httpTimeoutSeconds: 15
+  pollIntervalSeconds: 2
+  minResidencySeconds: 90
+  loadCostMultiplier: 3
+  maxResidencySeconds: 600
+  defaultMaxWaitSeconds: 180
+  demandTtlSeconds: 20
+  metricsPort: 9110
+  warm:
+    enabled: false
+  fence:
+    backend: none
+    redis:
+      host: litellm-redis.ai.svc.cluster.local
+      port: 6379
+      passwordSecret:
+        name: litellm-redis-auth
+        key: REDIS_PASSWORD
+    ttlSeconds: 5
+  laneAdmit:
+    enabled: true
+    ttlSeconds: 15
+  livelock:
+    windowSeconds: 300
+    maxSwaps: 6
+    backoffFactor: 3
+    backoffSeconds: 300
+    backoffCapSeconds: 600
+  engineQueue:
+    source: llamaswap
+    exporterPort: 9109
+    exporterMaxStaleSeconds: 60
+    allowance: 3
+    allowanceRatio: 0.5
+    kvKneeThreshold: 0.85
+    probeTimeoutSeconds: 3
+  # Adjust the Prometheus selectors for your GPU exporter and namespace.
+  vram:
+    source: prometheus
+    prometheusUrl: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+    nodeScope: gpu-node-2
+    usedQuery: sum(xe_vram_used_total_bytes{node="{{ .Values.controller.vram.nodeScope }}"})
+    capacityQuery: sum(xe_vram_capacity_bytes{node="{{ .Values.controller.vram.nodeScope }}"})
+    footprintQuery: xe_vram_used_bytes{exported_namespace="ai",exported_pod=~"llama-swap.*",node="{{ .Values.controller.vram.nodeScope }}"}
+    scrapeIntervalSeconds: 30
+    footprintMinBytes: 536870912
+    footprintStabilityTolerance: 0.02
+    headroomBytes: 1073741824
+    spillThreshold: 0.98
+    warmMinHeadroomBytes: 0
+  # Use an identical pool list in every instance.
+  pool:
+    httpTimeoutSeconds: 3
+    lanes:
+      - name: b60
+        source: prometheus-xe
+        nodeScope: gpu-node-2
+      - name: b580
+        source: prometheus-xe
+        nodeScope: gpu-node-3
+    usedQuery: sum(xe_vram_used_total_bytes{node="{{ .lane.nodeScope }}"})
+    capacityQuery: sum(xe_vram_capacity_bytes{node="{{ .lane.nodeScope }}"})
+
+# Replace both names and the placement sets above with your served model IDs.
+arbitratedModels:
+  - name: example-chat
+    priority: 100
+  - name: example-batch
+    priority: 20
+
+monitoring:
+  enabled: true
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+replicaCount: 1

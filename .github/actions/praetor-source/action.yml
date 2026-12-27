@@ -1,0 +1,32 @@
+---
+# Shared Praetor source checkout and Go toolchain setup for .github/workflows/ci.yml.
+# Both the verification gate (building praetorctl) and the scanner job (building
+# gitleaks and copying semgrep pins) compile tools from the same pinned Praetor
+# commit; keeping those two steps in one local composite action prevents drift
+# and duplicate step blocks across the workflow jobs.
+name: Prepare pinned Praetor source
+description: >-
+  Check out the pinned Praetor commit into praetor-src and set up the Go
+  toolchain declared by its go.mod.
+
+inputs:
+  ref:
+    description: Published Praetor commit SHA to check out into praetor-src.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check out pinned Praetor source
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: tekmora/praetor
+        ref: ${{ inputs.ref }}
+        path: praetor-src
+        persist-credentials: false
+
+    - name: Set up the Go toolchain declared by Praetor
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: praetor-src/go.mod
+        cache: false

@@ -1,0 +1,51 @@
+---
+version: 1
+repository:
+  owner: tekmora
+  name: qdo
+  forge: github
+  visibility: public
+  description: Queue-aware GPU model swaps and memory fit reporting for llama-swap on Kubernetes
+  homepage: ""
+  topics: [gpu, helm, kubernetes, llama-swap, llm-inference, prometheus, python, redis]
+  default_branch: main
+profiles:
+  - template-seed
+facets:
+  - security:high
+  - agent:sandboxed
+overrides:
+  branch_protection:
+    # One write collaborator
+    # and no review bot. Restore independent when a second maintainer or review
+    # bot can approve.
+    review_mode: single_maintainer
+exceptions:
+  - rule: HISS-11
+    path: .github/workflows/release.yml
+    reason: SLSA Build Level 3 declared, Level 0 measured; .github/workflows/release.yml signs with cosign and writes an SBOM, build provenance is still missing; Level 3 needs an isolated reusable workflow that attests the build, as docs/guides/releasing.md in Praetor describes; add it or lower the declared level, then remove this entry
+    expires: "2027-01-21"
+    category: A
+    entered: "2026-10-23"
+  - rule: declared-linters
+    tool: trivy
+    reason: adoption scaffolds no CI job for trivy declared by facet "security:high"; run it in a workflow, or remove this entry
+    expires: "2027-01-21"
+    category: A
+    entered: "2026-10-23"
+register:
+  sources:
+    expected: 13
+    sha256:
+      sha256:bae7c17912f7d873769ddeae9dce1cf267e94eedd838228a219463bf5cb35efa
+    inputs:
+      - path: .paperclip/harness.json
+        surface: prompts
+        kind: message
+        format: json
+        selector: operating_contract.*
+      - path: .paperclip/harness.json
+        surface: prompts
+        kind: message
+        format: json
+        selector: invariants.*
