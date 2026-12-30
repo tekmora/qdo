@@ -6,7 +6,10 @@ Queue-Drain Optimizer (QDO, pronounced “cue-dee-oh”) helps GPUs finish queue
 [![Chart](https://github.com/tekmora/qdo/actions/workflows/release.yml/badge.svg)](https://github.com/tekmora/qdo/releases)
 [![EUPL 1.2](https://img.shields.io/badge/license-EUPL--1.2-2854A1)](LICENSE)
 
-![QDO drains queued requests before swapping GPU models](docs/assets/readme.png)
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/assets/readme-phone.png">
+  <img src="docs/assets/readme.png" width="100%" alt="qdo — drain queues before GPU swaps. A brass hopper feeds queued work to a GPU.">
+</picture>
 
 [Preview and install QDO](https://tekmora.github.io/qdo/) · [Configure your cluster](COUPLING.md) · [Controller guide](apps/ai/qdo/README.md) · [Metrics](apps/ai/qdo/README.md#metrics) · [Contribute](CONTRIBUTING.md)
 
